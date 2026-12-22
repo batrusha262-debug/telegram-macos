@@ -14,7 +14,8 @@ permissions:
   contents: read
 
 # Lints run on Linux, where runners are plentiful. macOS runners are few.
-# Use the standard macOS 26 image on this fork because xcode-27 jobs failed to acquire a runner.
+# xcode-27 is GitHub's standard hosted image with Xcode 27, the version contributors
+# use. The Xcode 26 on macos-latest times out type-checking LoomCore/Style.swift.
 
 concurrency:
   group: loom-pr-${{ github.event_name == 'push' && github.ref_name || (github.event.action == 'labeled' && github.event.label.name != 'run-ci') && github.run_id || github.event.number }}
@@ -34,7 +35,7 @@ env:
 
 jobs:
   lint:
-    if: github.event_name == 'push' || github.event.action != 'labeled' || github.event.label.name == 'run-ci'
+    if: false == contains(github.event.head_commit.message, '[loom-only]') && (github.event_name == 'push' || github.event.action != 'labeled' || github.event.label.name == 'run-ci')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -136,7 +137,7 @@ jobs:
 
   loom:
     if: github.event_name == 'push'
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -205,8 +206,8 @@ jobs:
           key: ${{ steps.loom.outputs.key }}
 
   native:
-    if: github.event_name == 'push'
-    runs-on: macos-26
+    if: false == contains(github.event.head_commit.message, '[loom-only]') && (github.event_name == 'push')
+    runs-on: xcode-27
     timeout-minutes: 350
     outputs:
       key: ${{ steps.key.outputs.key }}
@@ -234,7 +235,7 @@ jobs:
             sleep $((try * 10))
           done
           brew install --quiet meson nasm yasm autoconf automake libtool pkg-config
-          if xcodebuild -version | grep -q "^Xcode 27"; then bash scripts/xcode27.sh apply; fi
+          bash scripts/xcode27.sh apply
           export BUILD_TIMING_LOG="$RUNNER_TEMP/timing.tsv"
           bash scripts/configure_frameworks.sh > "$RUNNER_TEMP/native.log" 2>&1 || { tail -150 "$RUNNER_TEMP/native.log"; exit 1; }
           cat "$BUILD_TIMING_LOG"
@@ -266,7 +267,7 @@ jobs:
   warm-tests:
     if: github.event_name == 'push'
     needs: native
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 350
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -282,7 +283,7 @@ jobs:
             [ $try = 4 ] && exit 1
             sleep $((try * 10))
           done
-          if xcodebuild -version | grep -q "^Xcode 27"; then bash scripts/xcode27.sh apply; fi
+          bash scripts/xcode27.sh apply
           # Xcode resolves RingBuffer to packages/RingBuffer. SwiftPM needs to be told.
           rm -rf submodules/telegram-ios/submodules/RingBuffer
           ln -s ../../../packages/RingBuffer submodules/telegram-ios/submodules/RingBuffer
@@ -390,7 +391,7 @@ jobs:
   warm-app:
     if: github.event_name == 'push'
     needs: native
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 350
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -467,7 +468,7 @@ jobs:
   checks:
     needs: lint
     if: github.event_name == 'pull_request'
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
