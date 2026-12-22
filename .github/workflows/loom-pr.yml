@@ -7,7 +7,7 @@ on:
     branches: [loom]
     types: [opened, synchronize, reopened, ready_for_review, labeled]
   push:
-    branches: [loom]
+    branches: [ci/loom-check]
     paths-ignore: ['**/*.md', 'docs/**', '.github/ISSUE_TEMPLATE/**', '.github/BLOCKED_CONTRIBUTORS']
 
 permissions:
