@@ -1,23 +1,23 @@
-name: Diagnostic Xcode 26 with split Style expression
-
-# Runs untrusted pull request code. Hosted runners only, no secrets, read-only
-# token, no persisted credentials. Only pushes to loom save caches.
+name: Fork baseline 706c0760 via HTTPS
 on:
   push:
     branches: [ci/loom-check]
-    paths-ignore: ['**/*.md', 'docs/**', '.github/ISSUE_TEMPLATE/**', '.github/BLOCKED_CONTRIBUTORS']
 
 permissions:
   contents: read
 
 # Lints run on Linux, where runners are plentiful. macOS runners are few.
-# Use the standard macOS 26 image on this fork because xcode-27 jobs failed to acquire a runner.
+# xcode-27 is GitHub's standard hosted image with Xcode 27, the version contributors
+# use. The Xcode 26 on macos-latest times out type-checking LoomCore/Style.swift.
 
 concurrency:
   group: loom-pr-${{ github.event_name == 'push' && github.ref_name || (github.event.action == 'labeled' && github.event.label.name != 'run-ci') && github.run_id || github.event.number }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
+  GIT_CONFIG_COUNT: "1"
+  GIT_CONFIG_KEY_0: "url.https://github.com/.insteadOf"
+  GIT_CONFIG_VALUE_0: "git@github.com:"
   CMAKE_POLICY_VERSION_MINIMUM: "3.5"
   CARGO_PROFILE_RELEASE_STRIP: "false"
   # Give up on a connection that sends nothing for a minute, then retry.
@@ -38,6 +38,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
+          ref: 706c0760de34cb5a1872de9f5e6d55adb4382826
           persist-credentials: false
       - name: Loom and Dictator sources
         run: |
@@ -133,12 +134,13 @@ jobs:
 
   loom:
     if: github.event_name == 'push'
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
+          ref: 706c0760de34cb5a1872de9f5e6d55adb4382826
           persist-credentials: false
       - name: Loom sources
         run: |
@@ -148,19 +150,6 @@ jobs:
             [ $try = 4 ] && exit 1
             sleep $((try * 10))
           done
-      - &diagnostic
-        name: Diagnostic only - split Swift expression for Xcode 26
-        run: |
-          python3 - <<'PYTHON'
-          from pathlib import Path
-          p = Path('packages/Loom/Sources/LoomCore/Style.swift')
-          s = p.read_text()
-          before = '        return (0..<3).map { (a[$0] * a[3] + (b[$0] * b[3] - a[$0] * a[3]) * t) / alpha } + [alpha]'
-          after = '        let rgb: [Double] = (0..<3).map { i in\n            let start = a[i] * a[3]\n            let end = b[i] * b[3]\n            return (start + (end - start) * t) / alpha\n        }\n        return rgb + [alpha]'
-          if s.count(before) != 1:
-              raise SystemExit('Unexpected Loom revision')
-          p.write_text(s.replace(before, after))
-          PYTHON
       - &looms
         id: loom
         name: Changed Loom documents
@@ -168,7 +157,7 @@ jobs:
           git diff --name-only --diff-filter=d -z origin/loom HEAD -- '*.loom' > "$RUNNER_TEMP/looms"
           echo "count=$(tr -cd '\0' < "$RUNNER_TEMP/looms" | wc -c | tr -d ' ')" >> "$GITHUB_OUTPUT"
           paths="packages/Loom packages/LoomStore packages/LoomTelegram packages/LoomTelegramCLI packages/LoomCompilerXPC packages/LoomTelegramAPI packages/BoundedInflate tools/loom tools/loom-bindings tools/loom_app_data.py"
-          echo "key=diag26-loom-cli-$(xcodebuild -version | shasum | cut -c1-8)-$(git ls-tree HEAD $paths | shasum -a 256 | cut -c1-20)" >> "$GITHUB_OUTPUT"
+          echo "key=loom-cli-$(xcodebuild -version | shasum | cut -c1-8)-$(git ls-tree HEAD $paths | shasum -a 256 | cut -c1-20)" >> "$GITHUB_OUTPUT"
       - &cli
         id: cli
         if: github.event_name == 'push' || steps.loom.outputs.count != '0'
@@ -176,7 +165,7 @@ jobs:
         with:
           path: packages/LoomTelegram/.build/devtools
           key: ${{ steps.loom.outputs.key }}
-          restore-keys: diag26-loom-cli-
+          restore-keys: loom-cli-
       - &compile
         name: Compile changed Loom documents
         if: ${{ !cancelled() && steps.loom.outcome == 'success' && (github.event_name == 'push' || steps.loom.outputs.count != '0') }}
@@ -216,13 +205,14 @@ jobs:
 
   native:
     if: github.event_name == 'push'
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 350
     outputs:
       key: ${{ steps.key.outputs.key }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: 706c0760de34cb5a1872de9f5e6d55adb4382826
           persist-credentials: false
       - &key
         id: key
@@ -244,7 +234,7 @@ jobs:
             sleep $((try * 10))
           done
           brew install --quiet meson nasm yasm autoconf automake libtool pkg-config
-          if xcodebuild -version | grep -q "^Xcode 27"; then bash scripts/xcode27.sh apply; fi
+          bash scripts/xcode27.sh apply
           export BUILD_TIMING_LOG="$RUNNER_TEMP/timing.tsv"
           bash scripts/configure_frameworks.sh > "$RUNNER_TEMP/native.log" 2>&1 || { tail -150 "$RUNNER_TEMP/native.log"; exit 1; }
           cat "$BUILD_TIMING_LOG"
@@ -276,12 +266,13 @@ jobs:
   warm-tests:
     if: github.event_name == 'push'
     needs: native
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 350
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
+          ref: 706c0760de34cb5a1872de9f5e6d55adb4382826
           persist-credentials: false
       - &sources
         name: All sources
@@ -292,11 +283,10 @@ jobs:
             [ $try = 4 ] && exit 1
             sleep $((try * 10))
           done
-          if xcodebuild -version | grep -q "^Xcode 27"; then bash scripts/xcode27.sh apply; fi
+          bash scripts/xcode27.sh apply
           # Xcode resolves RingBuffer to packages/RingBuffer. SwiftPM needs to be told.
           rm -rf submodules/telegram-ios/submodules/RingBuffer
           ln -s ../../../packages/RingBuffer submodules/telegram-ios/submodules/RingBuffer
-      - *diagnostic
       - *key
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -396,20 +386,20 @@ jobs:
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.SPM }}
-          key: diag26-spm-${{ steps.key.outputs.key }}-${{ github.sha }}
+          key: spm-${{ steps.key.outputs.key }}-${{ github.sha }}
 
   warm-app:
     if: github.event_name == 'push'
     needs: native
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 350
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
+          ref: 706c0760de34cb5a1872de9f5e6d55adb4382826
           persist-credentials: false
       - *sources
-      - *diagnostic
       - *key
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -420,8 +410,8 @@ jobs:
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.DD }}
-          key: diag26-app-${{ steps.key.outputs.key }}-${{ github.sha }}
-          restore-keys: diag26-app-${{ steps.key.outputs.key }}-
+          key: app-${{ steps.key.outputs.key }}-${{ github.sha }}
+          restore-keys: app-${{ steps.key.outputs.key }}-
       - &dates
         id: dates
         name: Date files by content
@@ -472,19 +462,20 @@ jobs:
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.DD }}
-          key: diag26-app-${{ steps.key.outputs.key }}-${{ github.sha }}
+          key: app-${{ steps.key.outputs.key }}-${{ github.sha }}
 
   # One macOS job per pull request, and only after the lints: these runners are scarce.
   # Each check runs even if the one before it failed, so an author sees every problem at once.
   checks:
     needs: lint
     if: github.event_name == 'pull_request'
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
+          ref: 706c0760de34cb5a1872de9f5e6d55adb4382826
           persist-credentials: false
       # Caches first: without them this job stops in seconds and frees the runner.
       - *key
@@ -496,16 +487,15 @@ jobs:
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.DD }}
-          key: diag26-app-${{ steps.key.outputs.key }}-${{ github.sha }}
-          restore-keys: diag26-app-${{ steps.key.outputs.key }}-
+          key: app-${{ steps.key.outputs.key }}-${{ github.sha }}
+          restore-keys: app-${{ steps.key.outputs.key }}-
           fail-on-cache-miss: true
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.SPM }}
-          key: diag26-spm-${{ steps.key.outputs.key }}-${{ github.sha }}
-          restore-keys: diag26-spm-${{ steps.key.outputs.key }}-
+          key: spm-${{ steps.key.outputs.key }}-${{ github.sha }}
+          restore-keys: spm-${{ steps.key.outputs.key }}-
       - *sources
-      - *diagnostic
       - *unpack
       - *looms
       - *cli
