@@ -1,99 +1,35 @@
-name: Loom CLI Xcode 26 706c0760 via HTTPS
+name: Fork Linux clean package checks cc12c539
 on:
   push:
     branches: [ci/loom-check]
-
 permissions:
   contents: read
-
-# Isolated CLI check using the upstream Swift expression fix.
-concurrency:
-  group: loom-pr-${{ github.event_name == 'push' && github.ref_name || (github.event.action == 'labeled' && github.event.label.name != 'run-ci') && github.run_id || github.event.number }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
-env:
-  GIT_CONFIG_COUNT: "1"
-  GIT_CONFIG_KEY_0: "url.https://github.com/.insteadOf"
-  GIT_CONFIG_VALUE_0: "git@github.com:"
-  CMAKE_POLICY_VERSION_MINIMUM: "3.5"
-  CARGO_PROFILE_RELEASE_STRIP: "false"
-  # Give up on a connection that sends nothing for a minute, then retry.
-  GIT_HTTP_LOW_SPEED_LIMIT: "1"
-  GIT_HTTP_LOW_SPEED_TIME: "60"
-  HOMEBREW_NO_AUTO_UPDATE: "1"
-  HOMEBREW_NO_INSTALL_CLEANUP: "1"
-  DD: /Users/runner/loom-dd
-  SPM: /Users/runner/loom-spm
-  NATIVE: /Users/runner/loom-native
-
 jobs:
-  loom:
-    if: github.event_name == 'push'
-    runs-on: macos-26
-    timeout-minutes: 30
+  portable:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [ChatHistoryPosition, Loom]
+    env:
+      SWIFT_IMAGE: swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 2
-          ref: 706c0760de34cb5a1872de9f5e6d55adb4382826
+          repository: TelegramMessenger/telegram-macos
+          ref: cc12c53950fc020cfe934b9029282f9f7be3425b
           persist-credentials: false
-      - name: Loom sources
+      - name: Fetch exact public Loom commit
         run: |
-          git update-ref refs/remotes/origin/loom HEAD^1
-          for try in 1 2 3 4; do
-            git submodule update --init --depth 1 -- packages/Loom && break
-            [ $try = 4 ] && exit 1
-            sleep $((try * 10))
-          done
-      - &looms
-        id: loom
-        name: Changed Loom documents
+          git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --depth 1 -- packages/Loom
+          git submodule status packages/Loom
+          test "$(git -C packages/Loom rev-parse HEAD)" = "$(git rev-parse HEAD:packages/Loom)"
+      - name: Build and test in a clean container
         run: |
-          git diff --name-only --diff-filter=d -z origin/loom HEAD -- '*.loom' > "$RUNNER_TEMP/looms"
-          echo "count=$(tr -cd '\0' < "$RUNNER_TEMP/looms" | wc -c | tr -d ' ')" >> "$GITHUB_OUTPUT"
-          paths="packages/Loom packages/LoomStore packages/LoomTelegram packages/LoomTelegramCLI packages/LoomCompilerXPC packages/LoomTelegramAPI packages/BoundedInflate tools/loom tools/loom-bindings tools/loom_app_data.py"
-          echo "key=loom-cli-$(xcodebuild -version | shasum | cut -c1-8)-$(git ls-tree HEAD $paths | shasum -a 256 | cut -c1-20)" >> "$GITHUB_OUTPUT"
-      - &cli
-        id: cli
-        if: github.event_name == 'push' || steps.loom.outputs.count != '0'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: packages/LoomTelegram/.build/devtools
-          key: ${{ steps.loom.outputs.key }}
-          restore-keys: loom-cli-
-      - &compile
-        name: Compile changed Loom documents
-        if: ${{ !cancelled() && steps.loom.outcome == 'success' && (github.event_name == 'push' || steps.loom.outputs.count != '0') }}
-        run: |
-          time tools/loom/loom --print-bin-path
-          python3 -I - "$RUNNER_TEMP/looms" <<'PY'
-          import pathlib, subprocess, sys
-          def check(path):
-              return subprocess.run(["tools/loom/loom", "check", path], capture_output=True, text=True)
-          failed = 0
-          for path in filter(None, pathlib.Path(sys.argv[1]).read_bytes().decode().split("\0")):
-              result = check(path)
-              if result.returncode == 0:
-                  print("ok", path)
-                  continue
-              # Templates, fixtures and the prelude do not compile on their own.
-              # Such a file passes only if loom already had the same problem.
-              old = subprocess.run(["git", "show", "origin/loom:" + path], capture_output=True)
-              known = False
-              if old.returncode == 0:
-                  target = pathlib.Path(path)
-                  new = target.read_bytes()
-                  target.write_bytes(old.stdout)
-                  known = check(path).returncode != 0
-                  target.write_bytes(new)
-              print("known standalone failure" if known else "FAILED", path)
-              if not known:
-                  print((result.stdout + result.stderr)[-3000:])
-                  failed = 1
-          sys.exit(failed)
-          PY
-      - if: github.event_name == 'push' && steps.cli.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: packages/LoomTelegram/.build/devtools
-          key: ${{ steps.loom.outputs.key }}
+          docker pull --quiet "$SWIFT_IMAGE"
+          docker run --rm --network none --user "$(id -u):$(id -g)" --env HOME=/tmp --volume "$PWD:$PWD" --workdir "$PWD" "$SWIFT_IMAGE" bash -ec '
+            swift --version
+            swift build --package-path "packages/$1" -j 3
+            swift test --package-path "packages/$1" -j 3
+          ' bash "${{ matrix.package }}"
