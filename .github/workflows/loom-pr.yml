@@ -1,33 +1,35 @@
-name: Windows platform checks 73750d3f
+name: Fork Linux clean package checks baf864ee
 on:
   push:
     branches: [ci/loom-check]
-
 permissions:
   contents: read
-
-concurrency:
-  group: isolated-parsers-windows-${{ github.event.number }}
-  cancel-in-progress: true
-
 jobs:
-  test:
-    runs-on: windows-latest
-    timeout-minutes: 45
-    defaults:
-      run:
-        shell: bash
-        working-directory: clean checkout
+  portable:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [ChatHistoryPosition, Loom, ApiCredentials]
+    env:
+      SWIFT_IMAGE: swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          persist-credentials: false
           repository: TelegramMessenger/telegram-macos
-          ref: 73750d3f2d4464dbd2e47570da1f3bc0bf60f339
-          path: clean checkout
-      - uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257 # main, 2026-10-29
-        with:
-          swift-version: swift-6.4.4-release
-          swift-build: 6.4.4-RELEASE
-      - name: Check Windows platform adapters
-        run: python tools/test-linux-parsers PlatformWindowsTests
+          ref: f864eeb9b79dcfb3ed95e3aa784a45a9ffea8799
+          persist-credentials: false
+      - name: Fetch exact public Loom commit
+        run: |
+          git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --depth 1 -- packages/Loom
+          git submodule status packages/Loom
+          test "$(git -C packages/Loom rev-parse HEAD)" = "$(git rev-parse HEAD:packages/Loom)"
+      - name: Build and test in a clean container
+        run: |
+          docker pull --quiet "$SWIFT_IMAGE"
+          docker run --rm --network none --user "$(id -u):$(id -g)" --env HOME=/tmp --volume "$PWD:$PWD" --workdir "$PWD" "$SWIFT_IMAGE" bash -ec '
+            swift --version
+            swift build --package-path "packages/$1" -j 3
+            swift test --package-path "packages/$1" -j 3
+          ' bash "${{ matrix.package }}"
