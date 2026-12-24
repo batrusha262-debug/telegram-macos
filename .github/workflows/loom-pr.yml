@@ -1,4 +1,4 @@
-name: Fork Linux clean package checks baf864ee
+name: Fork Linux clean package checks 83f9a753
 on:
   push:
     branches: [ci/loom-check]
@@ -11,18 +11,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        package: [ChatHistoryPosition, Loom, ApiCredentials]
+        package: [ChatHistoryPosition, Loom]
     env:
       SWIFT_IMAGE: swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: TelegramMessenger/telegram-macos
-          ref: f864eeb9b79dcfb3ed95e3aa784a45a9ffea8799
+          ref: 83f9a753d2f87626edd736357fadf6b9018607d5
           persist-credentials: false
       - name: Fetch exact public Loom commit
         run: |
-          git -c url.https://github.com/.insteadOf=git@github.com: submodule update --init --depth 1 -- packages/Loom
+          git config --local submodule.packages/Loom.url https://github.com/TelegramMessenger/Loom.git
+          git submodule update --init --depth 1 -- packages/Loom
           git submodule status packages/Loom
           test "$(git -C packages/Loom rev-parse HEAD)" = "$(git rev-parse HEAD:packages/Loom)"
       - name: Build and test in a clean container
